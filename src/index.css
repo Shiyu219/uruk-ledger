@@ -1,0 +1,55 @@
+@import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Noto Serif SC", serif;
+  --font-sans: "Plus Jakarta Sans", "PingFang SC", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  /* Custom palette from Eternal Ledger brand spec */
+  --color-brand-surface: #fff8f4;
+  --color-brand-sand: #f1dfc4;
+  --color-brand-sand-light: #feebd9;
+  --color-brand-sand-border: #e7d2b0;
+  --color-brand-teal: #006a64;
+  --color-brand-teal-light: #e6f4f3;
+  --color-brand-gold: #936f00;
+  --color-brand-gold-light: #ffdf9b;
+  --color-brand-ink: #231a0f;
+  --color-brand-terracotta: #ba1a1a;
+  --color-brand-terracotta-light: #ffdad6;
+}
+
+/* Viewport lock: only the phone screen scrolls on desktop demo */
+html,
+body,
+#root {
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+}
+
+/* Custom styles for digital papyrus look */
+body {
+  font-family: var(--font-sans);
+  background-color: #f7ebe1;
+  color: #231a0f;
+  margin: 0;
+  padding: 0;
+}
+
+/* Scrollbar customization */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #fff8f4;
+}
+::-webkit-scrollbar-thumb {
+  background: #e7d2b0;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #dbbfa0;
+}

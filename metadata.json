@@ -1,0 +1,6 @@
+{
+  "name": "乌鲁克账本",
+  "description": "一个适合双边关系的贡献记录账本，支持森林币、人民币和无价心意三种记录系统，支持纸草白与暖沙金古埃及现代平面风格界面。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
