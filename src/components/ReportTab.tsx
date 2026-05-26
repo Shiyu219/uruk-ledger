@@ -4,12 +4,12 @@
  */
 
 import React, { useState, useEffect } from "react";
-import { useLedger } from "../context/LedgerContext";
-import { generateDailyReportWithAI } from "../api/ai";
+import { useLedger } from "../context/AppContext";
+import { generateDailyReportWithAI, AiQuotaExceeded } from "../api/ai";
 import { Sun, Sparkles, Download, RefreshCw, Feather, CheckCircle } from "lucide-react";
 
 export const ReportTab: React.FC = () => {
-  const { records, group, balances } = useLedger();
+  const { records, group, balances, setUpgradeMessage } = useLedger();
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState<any>(null);
   const [showPosterModal, setShowPosterModal] = useState(false);
@@ -26,7 +26,11 @@ export const ReportTab: React.FC = () => {
       });
       setReport(result);
     } catch (e) {
-      console.error(e);
+      if (e instanceof AiQuotaExceeded) {
+        setUpgradeMessage(e.message);
+      } else {
+        console.error(e);
+      }
     } finally {
       setLoading(false);
     }
@@ -87,9 +91,9 @@ export const ReportTab: React.FC = () => {
                 </div>
                 {/* Visual statistics card block */}
                 <div className="bg-white border border-[#E7D2B0]/60 p-4 rounded-xl shadow-inner">
-                  {balances.pairwiseBarleyDebt ? (
+                  {balances.pairwiseForestDebt ? (
                     <div className="text-2xl font-serif font-extrabold text-[#006A64] leading-tight">
-                      {balances.pairwiseBarleyDebt.amount}{" "}
+                      {balances.pairwiseForestDebt.amount}{" "}
                       <span className="text-sm font-bold">{group.equivalentName}</span>
                     </div>
                   ) : null}
@@ -108,13 +112,19 @@ export const ReportTab: React.FC = () => {
                 {/* Visual statistics card block */}
                 <div className="bg-white border border-[#E7D2B0]/60 p-3.5 rounded-xl shadow-inner text-left">
                   <span className="text-[9px] text-gray-400 block uppercase font-semibold">
-                    马贵仁支出合计
+                    人民币支出合计
                   </span>
-                  {(balances.cnyBalances?.maguiren ?? 0) > 0 ? (
-                    <div className="text-2xl font-mono font-bold text-[#1D74A1] mt-1">
-                      ¥{(balances.cnyBalances.maguiren ?? 0).toLocaleString("zh-CN")}
-                    </div>
-                  ) : null}
+                  {(() => {
+                    const cnyTotal = Object.values(balances.cnyBalances).reduce<number>(
+                      (a, b) => a + (typeof b === "number" ? b : 0),
+                      0
+                    );
+                    return cnyTotal > 0 ? (
+                      <div className="text-2xl font-mono font-bold text-[#1D74A1] mt-1">
+                        ¥{cnyTotal.toLocaleString()}
+                      </div>
+                    ) : null;
+                  })()}
                   <p className="text-[11px] text-[#6E7978] leading-snug mt-1.5">
                     {report.cnyFlowDesc}
                   </p>

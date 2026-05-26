@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from "react";
-import { useLedger } from "../context/LedgerContext";
+import { useLedger } from "../context/AppContext";
 import type { ServiceRate, ServiceRateUnit } from "../types";
 import { Plus, Trash2, Pencil, Tag } from "lucide-react";
 

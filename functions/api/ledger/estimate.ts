@@ -1,4 +1,6 @@
 import type { PagesFunction } from "@cloudflare/workers-types";
+import type { CloudEnv } from "../../lib/cloud/types";
+import { gateAiRequest } from "../../lib/cloud/aiGate";
 import { chatCompletion } from "../../lib/tokendance";
 import { extractAndParseJson, validateEstimatePayload } from "../../lib/json";
 import { mockEstimate } from "../../lib/mocks";
@@ -76,13 +78,11 @@ function summarizeHistory(rows: HistoryRow[] | undefined, max = 20): HistoryRow[
   }));
 }
 
-export const onRequestPost: PagesFunction<{ TOKEN_DANCE_API_KEY?: string }> = async ({
-  request,
-  env,
-}) => {
+export const onRequestPost: PagesFunction<CloudEnv> = async ({ request, env }) => {
   const body = await readJsonBody<EstimateRequestBody>(request);
-  if (!body?.draft || body.draft.recordType !== "barley") {
-    return errorResponse("Invalid draft: barley record required");
+  const rt = body?.draft?.recordType;
+  if (!body?.draft || (rt !== "barley" && rt !== "forest")) {
+    return errorResponse("Invalid draft: forest record required");
   }
   if (!body.draft.title?.trim()) {
     return errorResponse("Draft title is required for estimation");
@@ -111,9 +111,20 @@ export const onRequestPost: PagesFunction<{ TOKEN_DANCE_API_KEY?: string }> = as
     };
   };
 
-  const apiKey = env.TOKEN_DANCE_API_KEY;
+  let apiKey = env.TOKEN_DANCE_API_KEY;
+  if (env.DB) {
+    const gate = await gateAiRequest(env, request, "estimate", null);
+    if (gate instanceof Response) {
+      const err = (await gate.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (err.code === "NO_QUOTA" || err.code === "NO_KEY") {
+        return jsonResponse({ ...mockFromDraft(), billingError: err.error });
+      }
+      return gate;
+    }
+    apiKey = gate.apiKey;
+  }
   if (!apiKey) {
-    return jsonResponse(mockEstimate(equivalentName, body.draft!.title));
+    return jsonResponse(mockFromDraft());
   }
 
   const userPrompt = `一般等价物：${equivalentName}

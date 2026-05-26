@@ -1,3 +1,16 @@
 name = "uruk-ledger"
 compatibility_date = "2024-09-23"
 pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "uruk-ledger-db"
+database_id = "local-dev-placeholder"
+migrations_dir = "migrations"
+
+[vars]
+# 非敏感默认；生产在 Cloudflare Dashboard 覆盖
+FREE_MAX_LEDGERS = "3"
+FREE_AI_QUOTA_MONTHLY = "20"
+MONTHLY_MAX_LEDGERS = "20"
+MONTHLY_AI_QUOTA_MONTHLY = "500"

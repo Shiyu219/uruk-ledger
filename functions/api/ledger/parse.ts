@@ -1,4 +1,6 @@
 import type { PagesFunction } from "@cloudflare/workers-types";
+import type { CloudEnv } from "../../lib/cloud/types";
+import { gateAiRequest } from "../../lib/cloud/aiGate";
 import { chatCompletion } from "../../lib/tokendance";
 import { extractAndParseJson } from "../../lib/json";
 import {
@@ -45,10 +47,7 @@ function resolveContext(body: ParseRequestBody): ParseContextInput {
   };
 }
 
-export const onRequestPost: PagesFunction<{ TOKEN_DANCE_API_KEY?: string }> = async ({
-  request,
-  env,
-}) => {
+export const onRequestPost: PagesFunction<CloudEnv> = async ({ request, env }) => {
   const body = await readJsonBody<ParseRequestBody>(request);
   if (!body || typeof body.text !== "string" || !body.text.trim()) {
     return errorResponse("Missing text in request body");
@@ -57,11 +56,22 @@ export const onRequestPost: PagesFunction<{ TOKEN_DANCE_API_KEY?: string }> = as
   const ctx = resolveContext(body);
   const userText = body.text.trim();
 
-  console.log("parse input text:", userText);
+  let apiKey = env.TOKEN_DANCE_API_KEY;
+  if (env.DB) {
+    const gate = await gateAiRequest(env, request, "parse", null);
+    if (gate instanceof Response) {
+      const err = await gate.json().catch(() => ({})) as { error?: string; code?: string };
+      if (err.code === "NO_QUOTA" || err.code === "NO_KEY") {
+        const fallback = buildManualReviewFallback(userText, ctx);
+        return jsonResponse({ ...fallback, aiUnavailable: true, billingError: err.error });
+      }
+      return gate;
+    }
+    apiKey = gate.apiKey;
+  }
 
-  const apiKey = env.TOKEN_DANCE_API_KEY;
   if (!apiKey) {
-    console.warn("parse: no TOKEN_DANCE_API_KEY, manual review fallback");
+    console.warn("parse: no API key, manual review fallback");
     return jsonResponse(buildManualReviewFallback(userText, ctx));
   }
 

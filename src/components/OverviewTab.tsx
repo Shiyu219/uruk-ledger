@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from "react";
-import { useLedger } from "../context/LedgerContext";
+import { useLedger } from "../context/AppContext";
 import { LedgerRecord } from "../types";
 import { 
   Coins, 
@@ -43,15 +43,21 @@ export const OverviewTab: React.FC = () => {
   } = useLedger();
 
   const [activeFilter, setActiveFilter] = useState<
-    "all" | "barley" | "cny" | "priceless" | "pending" | "approved" | "rejected" | "seen" | "deleted" | "delete_requested"
+    "all" | "forest" | "cny" | "priceless" | "pending" | "approved" | "rejected" | "seen" | "deleted" | "delete_requested"
   >("all");
 
   const [editingRecord, setEditingRecord] = useState<LedgerRecord | null>(null);
   const [deletingRecord, setDeletingRecord] = useState<LedgerRecord | null>(null);
 
-  const handleSaveRevision = (updatedFields: Partial<LedgerRecord>) => {
+  const handleSaveRevision = (fields: {
+    title: string;
+    description: string;
+    amount?: number;
+    category: string;
+    receiverScope: string;
+  }) => {
     if (!editingRecord) return;
-    proposeRevision(editingRecord.id, updatedFields);
+    proposeRevision(editingRecord.id, fields);
     setEditingRecord(null);
   };
 
@@ -61,26 +67,24 @@ export const OverviewTab: React.FC = () => {
     setDeletingRecord(null);
   };
 
-  // Find users in current group
-  const baoluo = group.members.find((m) => m.id === "baoluo");
-  const maguiren = group.members.find((m) => m.id === "maguiren");
+  const memberA = group.members[0];
+  const memberB = group.members[1];
 
   const getMemberName = (id: string) => {
-    if (id === "baoluo") return baoluo?.name || "宝萝";
-    if (id === "maguiren") return maguiren?.name || "马贵仁";
     if (id === "both") return "双方";
-    return id;
+    if (id === "self") return memberA?.name ?? "自己";
+    return group.members.find((m) => m.id === id)?.name ?? id;
   };
 
   const getRoleLabel = (type: string) => {
     if (type === "cny") return "付款人";
-    if (type === "barley") return "付出者";
+    if (type === "forest") return "付出者";
     return "记录人";
   };
 
   const getRecipientLabel = (type: string) => {
     if (type === "cny") return "相关人";
-    if (type === "barley") return "受益者";
+    if (type === "forest") return "受益者";
     return "相关人";
   };
 
@@ -113,7 +117,7 @@ export const OverviewTab: React.FC = () => {
 
   const getRecordTypeBadge = (type: string) => {
     switch (type) {
-      case "barley":
+      case "forest":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-[#FFF1E6] text-[#936F00] font-sans font-bold text-[10px] rounded-full border border-[#FFF1E6]/80 shadow-2xs">
             <Coins className="w-3 h-3 text-[#936F00]" />
@@ -186,7 +190,7 @@ export const OverviewTab: React.FC = () => {
   };
 
   const getAmountText = (r: LedgerRecord) => {
-    if (r.recordType === "barley") {
+    if (r.recordType === "forest") {
       return (
         <span className="text-[#936F00] text-sm">
           {r.amount} <span className="text-[10px] font-sans font-normal text-gray-400">个{group.equivalentName}</span>
@@ -214,13 +218,13 @@ export const OverviewTab: React.FC = () => {
       return !!r.deletedAt;
     }
     if (activeFilter === "delete_requested") {
-      return r.deleteRequest?.status === "pending" && !r.deletedAt;
+      return r.deletion?.status === "pending" && !r.deletedAt;
     }
     // For all other filters, hide deleted records
     if (r.deletedAt) return false;
 
     if (activeFilter === "all") return true;
-    if (activeFilter === "barley") return r.recordType === "barley";
+    if (activeFilter === "forest") return r.recordType === "forest";
     if (activeFilter === "cny") return r.recordType === "cny";
     if (activeFilter === "priceless") return r.recordType === "priceless";
     if (activeFilter === "pending") return r.status === "pending" || r.status === "pending_seen";
@@ -264,7 +268,7 @@ export const OverviewTab: React.FC = () => {
 
   const filterOptions = [
     { id: "all", label: "全部" },
-    { id: "barley", label: group.equivalentName },
+    { id: "forest", label: group.equivalentName },
     { id: "cny", label: "人民币" },
     { id: "priceless", label: "心意" },
     { id: "pending", label: "待认同" },
@@ -293,17 +297,17 @@ export const OverviewTab: React.FC = () => {
         </div>
 
         <div className="bg-white border border-[#E7D2B0] rounded-2xl p-5 space-y-6 text-center shadow-sm">
-          {/* Avatar flows */}
+          {group.members.length >= 2 && memberA && memberB ? (
           <div className="flex items-center justify-center space-x-6 py-2">
             <div className="flex flex-col items-center space-y-1">
               <div className="w-16 h-16 rounded-full border-2 border-[#006A64] p-0.5 overflow-hidden bg-[#FFF9EF]">
                 <img
-                  src={baoluo?.avatarUrl}
-                  alt={baoluo?.name || "宝萝"}
+                  src={memberA?.avatarUrl}
+                  alt={memberA?.name}
                   className="w-full h-full object-cover rounded-full"
                 />
               </div>
-              <span className="text-xs font-bold text-[#231A0F] font-serif">{baoluo?.name || "宝萝"}</span>
+              <span className="text-xs font-bold text-[#231A0F] font-serif">{memberA?.name}</span>
             </div>
 
             {/* Nile flow arrow */}
@@ -321,25 +325,33 @@ export const OverviewTab: React.FC = () => {
             <div className="flex flex-col items-center space-y-1">
               <div className="w-16 h-16 rounded-full border-2 border-[#936F00] p-0.5 overflow-hidden bg-[#FFF9EF]">
                 <img
-                  src={maguiren?.avatarUrl}
-                  alt={maguiren?.name || "马贵仁"}
+                  src={memberB?.avatarUrl}
+                  alt={memberB?.name}
                   className="w-full h-full object-cover rounded-full"
                 />
               </div>
-              <span className="text-xs font-bold text-[#231A0F] font-serif">{maguiren?.name || "马贵仁"}</span>
+              <span className="text-xs font-bold text-[#231A0F] font-serif">{memberB?.name}</span>
             </div>
           </div>
+          ) : (
+            <div className="py-4">
+              <p className="text-sm text-[#8B7E66]">个人累计 {group.equivalentName}</p>
+              <p className="text-2xl font-serif font-bold text-[#006A64]">
+                {balances.forestBalances[memberA?.id ?? ""] ?? 0} {group.equivalentName}
+              </p>
+            </div>
+          )}
 
           {/* Dynamic computed text block */}
           <div className="pt-2 border-t border-[#F1DFC4]/30 space-y-1">
-            {balances.pairwiseBarleyDebt ? (
+            {group.members.length >= 2 && balances.pairwiseForestDebt ? (
               <>
                 <p className="text-sm text-[#8B7E66]">
-                  {balances.pairwiseBarleyDebt.debtorId === "maguiren" ? "马贵仁" : "宝萝"}欠
-                  {balances.pairwiseBarleyDebt.creditorId === "baoluo" ? "宝萝" : "马贵仁"}
+                  {getMemberName(balances.pairwiseForestDebt.debtorId)} 欠{" "}
+                  {getMemberName(balances.pairwiseForestDebt.creditorId)}
                 </p>
                 <div className="text-3xl font-serif font-extrabold text-[#006A64] py-1">
-                  {balances.pairwiseBarleyDebt.amount}{" "}
+                  {balances.pairwiseForestDebt.amount}{" "}
                   <span className="text-sm font-sans font-normal text-gray-500">个{group.equivalentName}</span>
                 </div>
               </>
@@ -361,15 +373,22 @@ export const OverviewTab: React.FC = () => {
         </div>
 
         {(() => {
-          const maguirenCnyTotal = balances.cnyBalances?.maguiren ?? 0;
+          const topCnyMember = group.members.reduce(
+            (best, m) => {
+              const v = balances.cnyBalances[m.id] ?? 0;
+              return v > (balances.cnyBalances[best.id] ?? 0) ? m : best;
+            },
+            group.members[0]
+          );
+          const topCnyTotal = balances.cnyBalances[topCnyMember?.id ?? ""] ?? 0;
           const approvedCny = records.filter(
             (r) =>
               r.recordType === "cny" &&
               r.status === "approved" &&
               !r.deletedAt &&
-              r.providerId === "maguiren"
+              r.providerId === topCnyMember?.id
           );
-          if (maguirenCnyTotal <= 0) {
+          if (topCnyTotal <= 0) {
             return (
               <div className="bg-[#FFF9EF] border border-dashed border-[#E7D2B0] rounded-2xl p-6 text-center text-xs text-[#8B7E66]">
                 <div>暂无人民币支出记录。</div>
@@ -383,10 +402,10 @@ export const OverviewTab: React.FC = () => {
             <div className="bg-[#FFF9EF] border border-[#E7D2B0] rounded-2xl p-5 flex flex-col shadow-sm space-y-3">
               <div className="flex items-center justify-between">
                 <div className="space-y-1">
-                  <h4 className="text-xs font-bold text-[#8B7E66]">马贵仁已记录人民币支出</h4>
+                  <h4 className="text-xs font-bold text-[#8B7E66]">{topCnyMember?.name} 已记录人民币支出</h4>
                   <p className="text-[15px] text-[#231A0F] font-serif">
                     <b className="text-lg font-mono font-bold text-[#1D74A1]">
-                      {maguirenCnyTotal.toLocaleString("zh-CN")}
+                      {topCnyTotal.toLocaleString("zh-CN")}
                     </b>
                     <span className="text-sm ml-1">元</span>
                   </p>
@@ -431,10 +450,10 @@ export const OverviewTab: React.FC = () => {
                 <Coins className="w-3.5 h-3.5 text-[#006A64]" /> {group.equivalentName}共同受益
               </div>
               <div className="text-xl font-serif font-black text-[#006A64]">
-                {balances.bothStats?.barleySum || 0} <span className="text-[10px] font-sans font-normal text-gray-500">{group.equivalentName}</span>
+                {balances.bothStats?.forestSum || 0} <span className="text-[10px] font-sans font-normal text-gray-500">{group.equivalentName}</span>
               </div>
               <div className="text-[10px] text-[#8B7E66] font-medium">
-                共 {balances.bothStats?.barleyCount || 0} 条已认同
+                共 {balances.bothStats?.forestCount || 0} 条已认同
               </div>
             </div>
 
@@ -484,7 +503,7 @@ export const OverviewTab: React.FC = () => {
                 </p>
                 <div className="text-right text-[10px] text-[#8B7E66] pt-1">
                   — {formatTimeAgo(balances.pricelessStats.latestPricelessRecord.createdAt)} ·{" "}
-                  {balances.pricelessStats.latestPricelessRecord.providerId === "baoluo" ? "宝萝" : "马贵仁"}记录
+                  {getMemberName(balances.pricelessStats.latestPricelessRecord.providerId)}记录
                 </div>
               </>
             ) : (
@@ -607,7 +626,7 @@ export const OverviewTab: React.FC = () => {
                             {r.description}
                           </p>
 
-                          {r.recordType === "barley" && r.valuation && (
+                          {r.recordType === "forest" && r.valuation && (
                             <ValuationBadgePanel
                               valuation={r.valuation}
                               equivalentName={group.equivalentName}
@@ -625,22 +644,24 @@ export const OverviewTab: React.FC = () => {
                             <div className="flex items-center space-x-1.5">
                               <span className="w-1.5 h-1.5 rounded-full bg-teal-400"></span>
                               <span>
-                                {getRecipientLabel(r.recordType)}: <b>{getMemberName(r.receiverScope || r.receiverId)}</b>
+                                {getRecipientLabel(r.recordType)}: <b>{getMemberName(r.receiverScope)}</b>
                               </span>
                             </div>
                           </div>
 
                           {/* Both stats explanation banner */}
-                          {(r.receiverScope === "both" || r.receiverId === "both") && r.recordType !== "priceless" && (
+                          {r.receiverScope === "both" && r.recordType !== "priceless" && (
                             <div className="text-[11px] text-[#006A64] bg-[#006A64]/5 border border-[#006A64]/10 rounded-xl p-2.5 mt-2 space-y-1 font-sans">
                               <div className="flex items-center justify-between font-bold">
                                 <span>👥 双方受益，按一半计入结算</span>
                                 <span className="text-xs bg-[#006A64]/10 px-1.5 py-0.5 rounded text-[10px]">平摊 50%</span>
                               </div>
                               <p className="text-[10px] text-[#8B7E66]">
-                                {getMemberName(r.providerId === "baoluo" ? "maguiren" : "baoluo")}承担一半：
+                                {getMemberName(
+                                  group.members.find((m) => m.id !== r.providerId)?.id ?? ""
+                                )}承担一半：
                                 <span className="font-bold text-[#006A64] ml-1">
-                                  {r.recordType === "barley" 
+                                  {r.recordType === "forest" 
                                     ? `${((r.amount || 0) / 2).toFixed(1)} 个${group.equivalentName}`
                                     : `¥${((r.amount || 0) / 2).toFixed(2)}`}
                                 </span>
@@ -660,37 +681,37 @@ export const OverviewTab: React.FC = () => {
                             </div>
 
                             {/* Approval Stamp Trace info */}
-                            {r.status === "approved" && r.approvedAt && (
+                            {r.status === "approved" && r.approval?.approvedAt && (
                               <div className="flex items-center justify-between text-green-700 bg-green-50/70 py-0.5 px-2 rounded mt-1.5 font-sans animate-fadeIn">
                                 <span>✦ 确认追溯:</span>
                                 <span className="text-[9px] font-bold">
-                                  由 【{getMemberName(r.approvedBy || "")}】 认同 · {formatDateTime(r.approvedAt)}
+                                  由 【{getMemberName(r.approval?.approvedBy || "")}】 认同 · {formatDateTime(r.approval?.approvedAt)}
                                 </span>
                               </div>
                             )}
 
                             {/* Seen Stamp Trace info */}
-                            {r.status === "seen" && r.seenAt && (
+                            {r.status === "seen" && r.approval?.seenAt && (
                               <div className="flex items-center justify-between text-[#006A64] bg-[#e6f4f3]/70 py-0.5 px-2 rounded mt-1.5 font-sans animate-fadeIn">
                                 <span>✦ 望见追溯:</span>
                                 <span className="text-[9px] font-bold">
-                                  由 【{getMemberName(r.seenBy || "")}】 望见 · {formatDateTime(r.seenAt)}
+                                  由 【{getMemberName(r.approval?.seenBy || "")}】 望见 · {formatDateTime(r.approval?.seenAt)}
                                 </span>
                               </div>
                             )}
 
                             {/* Rejected Stamp Trace info & Rejection reason */}
-                            {r.status === "rejected" && r.rejectedAt && (
+                            {r.status === "rejected" && r.approval?.rejectedAt && (
                               <div className="flex flex-col text-red-700 bg-red-50/70 py-1 px-2 rounded mt-1.5 font-sans animate-fadeIn space-y-1">
                                 <div className="flex items-center justify-between">
                                   <span>✦ 退回追溯:</span>
                                   <span className="text-[9px] font-bold">
-                                    由 【{getMemberName(r.rejectedBy || "")}】 退回 · {formatDateTime(r.rejectedAt)}
+                                    由 【{getMemberName(r.approval?.rejectedBy || "")}】 退回 · {formatDateTime(r.approval?.rejectedAt)}
                                   </span>
                                 </div>
-                                {r.rejectionReason && (
+                                  {r.approval?.rejectionReason && (
                                   <div className="text-[9px] text-red-600 italic font-serif text-left border-t border-red-200/40 pt-1 mt-0.5">
-                                    退回原因：“ {r.rejectionReason} ”
+                                    退回原因：“ {r.approval?.rejectionReason} ”
                                   </div>
                                 )}
                               </div>
@@ -735,7 +756,7 @@ export const OverviewTab: React.FC = () => {
                                       <div>标题: {r.title} ➔ <span className="font-bold text-green-700">{r.revision.title}</span></div>
                                     )}
                                     {r.revision.amount !== undefined && r.revision.amount !== r.amount && (
-                                      <div>数量: {r.recordType === "barley" ? `${r.amount}${group.equivalentName}` : `¥${r.amount}`} ➔ <span className="font-bold text-green-700">{r.recordType === "barley" ? `${r.revision.amount}${group.equivalentName}` : `¥${r.revision.amount}`}</span></div>
+                                      <div>数量: {r.recordType === "forest" ? `${r.amount}${group.equivalentName}` : `¥${r.amount}`} ➔ <span className="font-bold text-green-700">{r.recordType === "forest" ? `${r.revision.amount}${group.equivalentName}` : `¥${r.revision.amount}`}</span></div>
                                     )}
                                     {r.revision.description && r.revision.description !== r.description && (
                                       <div>说明: “{r.description}” ➔ <span className="font-bold text-green-700">“{r.revision.description}”</span></div>
@@ -753,37 +774,37 @@ export const OverviewTab: React.FC = () => {
                           )}
 
                           {/* Delete Request History Trace visual block */}
-                          {r.deleteRequest && (
+                          {r.deletion && (
                             <div className="pt-2 text-[10px] text-gray-500 space-y-1 block max-w-full text-left">
                               <div className="flex items-center justify-between font-bold text-red-600 uppercase text-[9px] tracking-wider mb-1">
                                 <span>🗑️ 账目删除申请记录 (Delete Request)</span>
                               </div>
                               
                               <div className="grid grid-cols-2 gap-2 font-mono text-gray-400 bg-black/[0.02] p-2 rounded-lg border border-red-200/20">
-                                <div>申请人: <span className="text-[#231A0F]">{getMemberName(r.deleteRequest.requestedBy)}</span></div>
-                                <div>申请时间: <span className="text-[#231A0F]">{formatDateTime(r.deleteRequest.requestedAt)}</span></div>
+                                <div>申请人: <span className="text-[#231A0F]">{getMemberName(r.deletion.requestedBy)}</span></div>
+                                <div>申请时间: <span className="text-[#231A0F]">{formatDateTime(r.deletion.requestedAt)}</span></div>
                                 <div>
                                   申请状态:{" "}
                                   <span className={`font-bold px-1.5 py-0.5 rounded text-[9px] ${
-                                    r.deleteRequest.status === "pending" 
+                                    r.deletion.status === "pending" 
                                       ? "bg-amber-100 text-amber-800" 
-                                      : r.deleteRequest.status === "approved" 
+                                      : r.deletion.status === "approved" 
                                         ? "bg-red-100 text-red-800"
                                         : "bg-gray-100 text-gray-800"
                                   }`}>
-                                    {r.deleteRequest.status === "pending" ? "待确认" : r.deleteRequest.status === "approved" ? "已同意删除" : "已拒绝删除"}
+                                    {r.deletion.status === "pending" ? "待确认" : r.deletion.status === "approved" ? "已同意删除" : "已拒绝删除"}
                                   </span>
                                 </div>
-                                {r.deleteRequest.reason && (
+                                {r.deletion.reason && (
                                   <div className="col-span-2 text-gray-600 italic">
-                                    原因: “ {r.deleteRequest.reason} ”
+                                    原因: “ {r.deletion.reason} ”
                                   </div>
                                 )}
-                                {r.deleteRequest.status === "approved" && r.deleteRequest.approvedBy && (
-                                  <div className="col-span-2 text-red-700">同意删除人: <span className="font-bold">{getMemberName(r.deleteRequest.approvedBy || "")}</span> ({formatDateTime(r.deleteRequest.approvedAt)})</div>
+                                {r.deletion.status === "approved" && r.deletion.approvedBy && (
+                                  <div className="col-span-2 text-red-700">同意删除人: <span className="font-bold">{getMemberName(r.deletion.approvedBy || "")}</span> ({formatDateTime(r.deletion.approvedAt)})</div>
                                 )}
-                                {r.deleteRequest.status === "rejected" && r.deleteRequest.rejectedBy && (
-                                  <div className="col-span-2 text-gray-500">拒绝删除人: <span className="font-bold">{getMemberName(r.deleteRequest.rejectedBy || "")}</span> ({formatDateTime(r.deleteRequest.rejectedAt)})</div>
+                                {r.deletion.status === "rejected" && r.deletion.rejectedBy && (
+                                  <div className="col-span-2 text-gray-500">拒绝删除人: <span className="font-bold">{getMemberName(r.deletion.rejectedBy || "")}</span> ({formatDateTime(r.deletion.rejectedAt)})</div>
                                 )}
                               </div>
                             </div>
@@ -809,14 +830,14 @@ export const OverviewTab: React.FC = () => {
                             ) : (
                               <>
                                 {/* Bilateral deletion check */}
-                                {r.deleteRequest?.status === "pending" ? (
-                                  r.deleteRequest.requestedBy !== currentUser?.id ? (
+                                {r.deletion?.status === "pending" ? (
+                                  r.deletion.requestedBy !== currentUser?.id ? (
                                     <div className="w-full flex items-center justify-between bg-red-50/80 border border-red-200 rounded-xl p-2.5">
                                       <div className="text-left">
                                         <span className="text-[11px] text-red-700 font-bold block">⚠️ 对方申请删除此账目 </span>
-                                        {r.deleteRequest.reason && (
+                                        {r.deletion.reason && (
                                           <span className="text-[10px] text-red-600 font-serif block mt-0.5">
-                                            原因：“{r.deleteRequest.reason}”
+                                            原因：“{r.deletion.reason}”
                                           </span>
                                         )}
                                       </div>

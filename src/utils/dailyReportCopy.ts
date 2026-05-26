@@ -1,8 +1,9 @@
 /**
- * Short copy for daily report stat cards (≤60 Chinese chars).
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
  */
 
-import { BalancesResult, LedgerRecord, RelationshipGroup } from "../types";
+import { BalancesResult, LedgerRecord, LedgerMember } from "../types";
 
 export function truncateCn(text: string, max = 60): string {
   const t = text.trim();
@@ -10,56 +11,60 @@ export function truncateCn(text: string, max = 60): string {
   return `${t.slice(0, max - 1)}…`;
 }
 
-function memberLabel(
-  id: string,
-  members?: { id: string; name: string }[]
-): string {
-  return members?.find((m) => m.id === id)?.name ?? (id === "baoluo" ? "宝萝" : "马贵仁");
+function memberLabel(id: string, members?: LedgerMember[]): string {
+  if (id === "both") return "双方";
+  if (id === "self") return "自己";
+  return members?.find((m) => m.id === id)?.name ?? id;
 }
 
 export function buildShortDailyFlowSummaries(input: {
   balances?: BalancesResult;
-  group?: RelationshipGroup;
-  members?: { id: string; name: string }[];
+  members?: LedgerMember[];
+  forestCoinName?: string;
   records?: LedgerRecord[];
 }): {
   barleyFlowDesc: string;
   cnyFlowDesc: string;
   pricelessSeenDesc: string;
 } {
-  const eq = input.group?.equivalentName ?? "森林币";
+  const eq = input.forestCoinName ?? "森林币";
   const b = input.balances;
+  const members = input.members ?? [];
 
   let barleyFlowDesc = truncateCn(`今日${eq}暂无新增流动。`);
-  if (b) {
-    const baoluoAmt = Math.round((b.barleyBalances.baoluo ?? 0) * 10) / 10;
-    const maguirenAmt = Math.round((b.barleyBalances.maguiren ?? 0) * 10) / 10;
-    const debt = b.pairwiseBarleyDebt;
-    if (debt) {
+  if (b && members.length >= 2) {
+    const m0 = members[0];
+    const m1 = members[1];
+    const a0 = Math.round((b.forestBalances[m0.id] ?? 0) * 10) / 10;
+    const a1 = Math.round((b.forestBalances[m1.id] ?? 0) * 10) / 10;
+    const debt = b.pairwiseForestDebt;
+    if (debt && debt.amount > 0) {
       barleyFlowDesc = truncateCn(
-        `${memberLabel("baoluo", input.members)}累计付出 ${baoluoAmt} ${eq}，${memberLabel("maguiren", input.members)}回应 ${maguirenAmt} ${eq}。净额：${memberLabel(debt.debtorId, input.members)}欠${memberLabel(debt.creditorId, input.members)} ${Math.round(debt.amount * 10) / 10} ${eq}。`
+        `${memberLabel(m0.id, members)}累计 ${a0} ${eq}，${memberLabel(m1.id, members)}累计 ${a1} ${eq}。净额：${memberLabel(debt.debtorId, members)}欠${memberLabel(debt.creditorId, members)} ${Math.round(debt.amount * 10) / 10} ${eq}。`
       );
     } else {
       barleyFlowDesc = truncateCn(
-        `${memberLabel("baoluo", input.members)}累计 ${baoluoAmt} ${eq}，${memberLabel("maguiren", input.members)}累计 ${maguirenAmt} ${eq}，双方持平。`
+        `${memberLabel(m0.id, members)} ${a0} ${eq}，${memberLabel(m1.id, members)} ${a1} ${eq}，双方持平。`
       );
     }
+  } else if (b && members.length === 1) {
+    const a = Math.round((b.forestBalances[members[0].id] ?? 0) * 10) / 10;
+    barleyFlowDesc = truncateCn(`个人累计记录 ${a} ${eq}。`);
   }
 
-  let cnyFlowDesc = truncateCn("今日无人民币支出记录。");
-  const maguirenCny = b?.cnyBalances?.maguiren ?? 0;
-  if (maguirenCny > 0) {
-    const total = Math.round(maguirenCny);
+  let cnyFlowDesc = truncateCn("今日无人民币往来摘要。");
+  if (b?.pairwiseCnyDebt && b.pairwiseCnyDebt.amount > 0) {
+    const d = b.pairwiseCnyDebt;
     cnyFlowDesc = truncateCn(
-      `马贵仁记录人民币支出 ${total} 元，其中包含晚餐与手镯。`
+      `人民币净额：${memberLabel(d.debtorId, members)}应付${memberLabel(d.creditorId, members)} ¥${Math.round(d.amount)}。`
     );
   }
 
-  let pricelessSeenDesc = truncateCn("今日心意安静相伴。");
-  const witnessed = b?.pricelessStats?.witnessedCount ?? 0;
-  if (witnessed > 0) {
-    pricelessSeenDesc = truncateCn(`已有 ${witnessed} 个无价瞬间被看见。`);
-  }
+  const pricelessSeenDesc = truncateCn(
+    input.records?.filter((r) => r.recordType === "priceless").length
+      ? `今日记下 ${input.records.filter((r) => r.recordType === "priceless").length} 条心意。`
+      : "今日心意静候记录。"
+  );
 
   return { barleyFlowDesc, cnyFlowDesc, pricelessSeenDesc };
 }

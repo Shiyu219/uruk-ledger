@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from "react";
-import { useLedger } from "../context/LedgerContext";
+import { useLedger } from "../context/AppContext";
 import { LedgerRecord, RecordType } from "../types";
 import { Check, Edit2, X, Eye, Heart, HelpCircle, ShieldAlert, Trash2, AlertTriangle } from "lucide-react";
 import { EditRecordModal } from "./EditRecordModal";
@@ -35,11 +35,16 @@ export const PendingTab: React.FC = () => {
 
   if (!currentUser || !opponentUser) return null;
 
-  // Group 1: 待我认同 (Fresh records proposed by opponent, without active revision/deleteRequest)
-  const toApprove = records.filter(r => {
+  const scopeTargetsMe = (r: LedgerRecord) => {
+    const s = r.receiverScope;
+    return s === currentUser.id || s === "both";
+  };
+
+  const toApprove = records.filter((r) => {
     if (r.deletedAt) return false;
     if (r.createdBy !== opponentUser.id) return false;
-    if (r.revision?.status === "pending" || r.deleteRequest?.status === "pending") return false;
+    if (r.revision?.status === "pending" || r.deletion?.status === "pending") return false;
+    if (!scopeTargetsMe(r)) return false;
     return r.status === "pending" || r.status === "pending_seen";
   });
 
@@ -52,7 +57,7 @@ export const PendingTab: React.FC = () => {
   // Group 3: 待我处理的删除申请 (Deletions requested by opponent)
   const toReviewDeletions = records.filter(r => {
     if (r.deletedAt) return false;
-    return r.deleteRequest?.status === "pending" && r.deleteRequest.requestedBy === opponentUser.id;
+    return r.deletion?.status === "pending" && r.deletion.requestedBy === opponentUser.id;
   });
 
   // Group 4: 对方已处理 / 我提交的退回记录 (Resolved records initiated by me, or specifically rejected ones)
@@ -75,7 +80,7 @@ export const PendingTab: React.FC = () => {
     description: string;
     amount?: number;
     category: string;
-    receiverScope: "baoluo" | "maguiren" | "both";
+    receiverScope: string;
   }) => {
     if (editingRecord) {
       if (editingRecord.status === "rejected") {
@@ -104,7 +109,7 @@ export const PendingTab: React.FC = () => {
 
   const getRecordTypeBadge = (type: RecordType) => {
     switch (type) {
-      case "barley":
+      case "forest":
         return <span className="text-[10px] bg-[#006A64]/10 text-[#006A64] font-bold px-2 py-0.5 rounded border border-[#006A64]/15">🌾 {group.equivalentName}</span>;
       case "cny":
         return <span className="text-[10px] bg-[#1F8AC0]/10 text-[#1D74A1] font-bold px-2 py-0.5 rounded border border-[#1F8AC0]/15">¥ 人民币</span>;
@@ -166,7 +171,7 @@ export const PendingTab: React.FC = () => {
                   <div className="space-y-1">
                     <h4 className="font-serif text-md font-bold text-[#231A0F]">{r.title}</h4>
                     <div className="py-0.5">
-                      {r.recordType === "barley" && (
+                      {r.recordType === "forest" && (
                         <span className="text-lg font-serif font-black text-[#006A64] block">{r.amount} <span className="text-xs font-sans text-gray-500 font-normal">个{group.equivalentName}</span></span>
                       )}
                       {r.recordType === "cny" && (
@@ -184,7 +189,7 @@ export const PendingTab: React.FC = () => {
                     </div>
                   )}
 
-                  {r.recordType === "barley" && r.valuation && (
+                  {r.recordType === "forest" && r.valuation && (
                     <ValuationBadgePanel valuation={r.valuation} equivalentName={group.equivalentName} />
                   )}
 
@@ -286,9 +291,9 @@ export const PendingTab: React.FC = () => {
                       <div className="font-bold text-[#231A0F] mt-1">{r.title}</div>
                       <div className="text-[#6E7978] line-clamp-2 italic">“{r.description}”</div>
                       <div className="font-mono font-bold mt-1.5 text-gray-700">
-                        {r.recordType === "barley" ? `${r.amount} 个` : `¥${r.amount?.toFixed(2)}`}
+                        {r.recordType === "forest" ? `${r.amount} 个` : `¥${r.amount?.toFixed(2)}`}
                       </div>
-                      <div className="text-[10px] text-[#8B7E66] mt-1">分类：{r.category} | 受益：{getMemberName(r.receiverScope || r.receiverId)}</div>
+                      <div className="text-[10px] text-[#8B7E66] mt-1">分类：{r.category} | 受益：{getMemberName(r.receiverScope)}</div>
                     </div>
 
                     <div className="bg-[#EAF3EA] p-3 rounded-xl border border-green-200/40 space-y-1">
@@ -296,11 +301,11 @@ export const PendingTab: React.FC = () => {
                       <div className="font-bold text-[#0D590D] mt-1">{r.revision.title || r.title}</div>
                       <div className="text-green-800 line-clamp-2 italic">“{r.revision.description || r.description}”</div>
                       <div className="font-mono font-black mt-1.5 text-[#0D590D]">
-                        {r.recordType === "barley" 
+                        {r.recordType === "forest" 
                           ? `${r.revision.amount !== undefined ? r.revision.amount : r.amount} 个` 
                           : `¥${(r.revision.amount !== undefined ? r.revision.amount : (r.amount || 0)).toFixed(2)}`}
                       </div>
-                      <div className="text-[10px] text-green-700 mt-1">分类：{r.revision.category || r.category} | 受益：{getMemberName(r.revision.receiverScope || r.receiverScope || r.receiverId)}</div>
+                      <div className="text-[10px] text-green-700 mt-1">分类：{r.revision.category || r.category} | 受益：{getMemberName(r.revision.receiverScope || r.receiverScope)}</div>
                     </div>
                   </div>
                 )}
@@ -352,9 +357,9 @@ export const PendingTab: React.FC = () => {
                   <div className="font-bold flex items-center gap-1">
                     <span>⚠️ 对方申请删除此项账目记录</span>
                   </div>
-                  {r.deleteRequest?.reason && (
+                  {r.deletion?.reason && (
                     <div className="text-[11px] text-red-600 italic bg-white/70 p-2 rounded mt-2">
-                      删除原因：“ {r.deleteRequest.reason} ”
+                      删除原因：“ {r.deletion.reason} ”
                     </div>
                   )}
                 </div>
@@ -363,7 +368,7 @@ export const PendingTab: React.FC = () => {
                 <div className="bg-gray-50 p-3 rounded-xl border border-gray-200/50 text-xs text-gray-600 font-serif space-y-1 text-left">
                   <div className="font-bold text-[#231A0F]">{r.title}</div>
                   <div className="font-mono text-[10px] text-gray-400">
-                    数值：{r.recordType === "barley" ? `${r.amount} 个${group.equivalentName}🌾` : `¥${r.amount?.toFixed(2)} CNY`}
+                    数值：{r.recordType === "forest" ? `${r.amount} 个${group.equivalentName}🌾` : `¥${r.amount?.toFixed(2)} CNY`}
                   </div>
                   {r.description && <div className="text-[10px] leading-relaxed italic text-gray-400 mt-1">“ {r.description} ”</div>}
                 </div>
@@ -426,7 +431,7 @@ export const PendingTab: React.FC = () => {
                     <div>
                       <h4 className="font-serif font-bold text-[#231A0F]">{r.title}</h4>
                       <div className="text-[10px] text-gray-400 font-mono mt-0.5">
-                        {r.recordType === "barley" && `${r.amount} 个${group.equivalentName}`}
+                        {r.recordType === "forest" && `${r.amount} 个${group.equivalentName}`}
                         {r.recordType === "cny" && `¥ ${r.amount?.toFixed(2)} 人民币`}
                         {r.recordType === "priceless" && "💖 无价瞬间"}
                         <span className="ml-2">({r.date})</span>

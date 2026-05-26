@@ -1,4 +1,6 @@
 import type { PagesFunction } from "@cloudflare/workers-types";
+import type { CloudEnv } from "../../lib/cloud/types";
+import { gateAiRequest } from "../../lib/cloud/aiGate";
 import { chatCompletion } from "../../lib/tokendance";
 import {
   extractAndParseJson,
@@ -42,10 +44,7 @@ JSON 格式必须是：
   }
 }`;
 
-export const onRequestPost: PagesFunction<{ TOKEN_DANCE_API_KEY?: string }> = async ({
-  request,
-  env,
-}) => {
+export const onRequestPost: PagesFunction<CloudEnv> = async ({ request, env }) => {
   const body = await readJsonBody<DailyRequestBody>(request);
   if (!body) {
     return errorResponse("Invalid JSON body");
@@ -54,7 +53,21 @@ export const onRequestPost: PagesFunction<{ TOKEN_DANCE_API_KEY?: string }> = as
   const equivalentName = body.group?.equivalentName || "森林币";
   const date = body.date || new Date().toISOString().split("T")[0];
 
-  const apiKey = env.TOKEN_DANCE_API_KEY;
+  let apiKey = env.TOKEN_DANCE_API_KEY;
+  if (env.DB) {
+    const gate = await gateAiRequest(env, request, "daily_report", null);
+    if (gate instanceof Response) {
+      const err = (await gate.json().catch(() => ({}))) as { error?: string; code?: string };
+      if (err.code === "NO_QUOTA" || err.code === "NO_KEY") {
+        return jsonResponse({
+          ...mockDailyReport(equivalentName),
+          billingError: err.error,
+        });
+      }
+      return gate;
+    }
+    apiKey = gate.apiKey;
+  }
   if (!apiKey) {
     return jsonResponse(mockDailyReport(equivalentName));
   }

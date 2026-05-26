@@ -4,23 +4,33 @@
  */
 
 import React, { useState } from "react";
-import { useLedger } from "../context/LedgerContext";
-import { parseRecordsWithAI, estimateRecordValueWithAI } from "../api/ai";
+import { useLedger } from "../context/AppContext";
+import { parseRecordsWithAI, estimateRecordValueWithAI, AiQuotaExceeded } from "../api/ai";
 import { LedgerRecord, RecordType, RecordValuation, EstimateResult } from "../types";
-import { Sparkles, Trash2, Edit2, Check, RefreshCw, Send, HelpCircle, Coins, Heart, Calendar, PlusCircle, AlertTriangle, Clock, Scale } from "lucide-react";
+import { Sparkles, Trash2, Edit2, Check, RefreshCw, Send, HelpCircle, Coins, Heart, Calendar, PlusCircle, AlertTriangle, Clock, Scale, MessageCircle } from "lucide-react";
+import type { WechatDraft } from "../types";
 import { EditRecordModal } from "./EditRecordModal";
 import { EstimateValuationModal, ValuationDetailCard } from "./EstimateValuationModal";
 
 export const RecordTab: React.FC = () => {
-  const { 
-    currentUser, 
-    opponentUser, 
+  const {
+    currentUser,
+    opponentUser,
     addMultipleRecords,
     records,
     group,
+    members,
     serviceRates,
     resubmitRecord,
-    softDeleteRecord
+    softDeleteRecord,
+    isSingleLedger,
+    isDualLedger,
+    setAiStatus,
+    setUpgradeMessage,
+    wechatDrafts,
+    dismissWechatDraft,
+    consumeWechatDraft,
+    dataMode,
   } = useLedger();
 
   const [resubmittingRecord, setResubmittingRecord] = useState<LedgerRecord | null>(null);
@@ -36,21 +46,23 @@ export const RecordTab: React.FC = () => {
   const [editTitle, setEditTitle] = useState("");
   const [editAmount, setEditAmount] = useState<number | undefined>(undefined);
   const [editDesc, setEditDesc] = useState("");
-  const [editType, setEditType] = useState<RecordType>("barley");
+  const [editType, setEditType] = useState<RecordType>("forest");
   const [editProvider, setEditProvider] = useState("");
-  const [editReceiverScope, setEditReceiverScope] = useState<"baoluo" | "maguiren" | "both">("both");
+  const [editReceiverScope, setEditReceiverScope] = useState<string>("self");
 
   // Manual entry forms state
-  const [manualType, setManualType] = useState<RecordType>("barley");
-  const [mProvider, setMProvider] = useState(currentUser?.id || "baoluo");
-  const [mReceiverScope, setMReceiverScope] = useState<"baoluo" | "maguiren" | "both">(opponentUser?.id as any || "maguiren");
+  const [manualType, setManualType] = useState<RecordType>("forest");
+  const [mProvider, setMProvider] = useState(currentUser?.id ?? "");
+  const [mReceiverScope, setMReceiverScope] = useState<string>(
+    isSingleLedger ? "self" : opponentUser?.id ?? "both"
+  );
   const [mDate, setMDate] = useState(new Date().toISOString().split("T")[0]);
 
   // Specific form states
-  const [barleyTitle, setBarleyTitle] = useState("");
-  const [barleyAmount, setBarleyAmount] = useState<number>(3);
-  const [barleyDesc, setBarleyDesc] = useState("");
-  const [barleyCategory, setBarleyCategory] = useState("生活协助");
+  const [forestTitle, setForestTitle] = useState("");
+  const [forestAmount, setForestAmount] = useState<number>(3);
+  const [forestDesc, setForestDesc] = useState("");
+  const [forestCategory, setForestCategory] = useState("生活协助");
 
   const [cnyTitle, setCnyTitle] = useState("");
   const [cnyAmount, setCnyAmount] = useState<string>("");
@@ -71,23 +83,25 @@ export const RecordTab: React.FC = () => {
 
   // When provider changes, receiver toggles automatically to maintain pair consistency
   const handleProviderChange = (id: string) => {
-    if (!currentUser || !opponentUser) return;
+    if (!currentUser) return;
     setMProvider(id);
-    const targetRecipient = id === currentUser.id ? opponentUser.id : currentUser.id;
-    setMReceiverScope(targetRecipient as any);
+    if (isSingleLedger) {
+      setMReceiverScope("self");
+      return;
+    }
+    if (opponentUser) {
+      setMReceiverScope(id === currentUser.id ? opponentUser.id : currentUser.id);
+    }
   };
 
   const getMemberName = (id: string) => {
-    if (id === "baoluo") return "宝萝";
-    if (id === "maguiren") return "马贵仁";
     if (id === "both") return "双方";
-    if (id === currentUser?.id) return currentUser.name;
-    if (id === opponentUser?.id) return opponentUser.name;
-    return id;
+    if (id === "self") return "自己";
+    return members.find((m) => m.id === id)?.name ?? id;
   };
 
   const handleAISplit = async () => {
-    if (!currentUser || !opponentUser) return;
+    if (!currentUser) return;
     const freeText = inputText.trim();
     if (!freeText) {
       setSuccessMsg("请先写下一点内容，再让 AI 帮你拆分。");
@@ -99,13 +113,14 @@ export const RecordTab: React.FC = () => {
       const approvedRecords = records.filter(
         (r) => r.status === "approved" && !r.deletedAt
       );
-      const { drafts: parsedDrafts, aiUnavailable } = await parseRecordsWithAI(freeText, {
+      const other = opponentUser ?? currentUser;
+      const { drafts: parsedDrafts, aiUnavailable, billingError } = await parseRecordsWithAI(freeText, {
         providerId: currentUser.id,
-        receiverId: opponentUser.id,
+        receiverId: isSingleLedger ? "self" : other.id,
         currentUserId: currentUser.id,
         currentUserName: currentUser.name,
-        otherMemberId: opponentUser.id,
-        otherMemberName: opponentUser.name,
+        otherMemberId: other.id,
+        otherMemberName: other.name,
         date: new Date().toISOString().split("T")[0],
         group,
         members: group.members,
@@ -117,7 +132,7 @@ export const RecordTab: React.FC = () => {
       const withTempIds = parsedDrafts.map((d, index) => ({
         ...d,
         tempId: "draft-ai-" + index + "-" + batchId,
-        receiverScope: d.receiverScope ?? d.receiverId ?? opponentUser.id,
+        receiverScope: d.receiverScope ?? d.receiverId ?? (isSingleLedger ? "self" : other.id),
         date: d.date ?? new Date().toISOString().split("T")[0],
       }));
 
@@ -125,35 +140,46 @@ export const RecordTab: React.FC = () => {
         const manual = prev.filter((d) => !String(d.tempId).startsWith("draft-ai-"));
         return [...manual, ...withTempIds];
       });
-      if (aiUnavailable) {
+      if (billingError) {
+        setUpgradeMessage(billingError);
+        void setAiStatus("failed");
+        setSuccessMsg("本月 AI 额度已用完，已保留原文供手动整理。");
+      } else if (aiUnavailable) {
+        void setAiStatus("failed");
         setSuccessMsg("AI 暂时不可用，已保留原文，请手动整理。");
       } else {
+        void setAiStatus("enabled");
         setSuccessMsg(
           `✨ AI 成功识别并拆分出 ${parsedDrafts.length} 条记录，已加入下方待提交草稿。`
         );
         setInputText("");
       }
     } catch (e) {
-      console.error(e);
-      setSuccessMsg("⚠️ 解析失败，请重试或直接手动填写。");
+      if (e instanceof AiQuotaExceeded) {
+        setUpgradeMessage(e.message);
+        setSuccessMsg("⚠️ " + e.message);
+      } else {
+        console.error(e);
+        setSuccessMsg("⚠️ 解析失败，请重试或直接手动填写。");
+      }
     } finally {
       setIsParsing(false);
     }
   };
 
-  const buildBarleyHistoryContext = () => {
+  const buildForestHistoryContext = () => {
     const approvedRecords = records.filter(
-      (r) => r.recordType === "barley" && r.status === "approved" && !r.deletedAt
+      (r) => r.recordType === "forest" && r.status === "approved" && !r.deletedAt
     );
     const recentRecords = records
-      .filter((r) => r.recordType === "barley" && !r.deletedAt)
+      .filter((r) => r.recordType === "forest" && !r.deletedAt)
       .slice(0, 20);
     return { approvedRecords, recentRecords };
   };
 
   const runEstimate = async () => {
     if (!currentUser) return;
-    const title = barleyTitle.trim();
+    const title = forestTitle.trim();
     if (!title) {
       setSuccessMsg("⚠️ 请先填写项目名称，再进行 AI 估值。");
       return;
@@ -166,25 +192,31 @@ export const RecordTab: React.FC = () => {
     try {
       const result = await estimateRecordValueWithAI({
         draft: {
-          recordType: "barley",
+          recordType: "forest",
           providerId: mProvider,
           receiverScope: mReceiverScope,
           title,
-          description: barleyDesc.trim() || `${getMemberName(mProvider)}完成了相关劳动`,
-          category: barleyCategory,
+          description: forestDesc.trim() || `${getMemberName(mProvider)}完成了相关劳动`,
+          category: forestCategory,
           date: mDate,
         },
         context: {
           group,
           members: group.members,
           serviceRates,
-          ...buildBarleyHistoryContext(),
+          ...buildForestHistoryContext(),
         },
       });
       setEstimateResult(result);
     } catch (e) {
-      console.error(e);
+      if (e instanceof AiQuotaExceeded) {
+        setUpgradeMessage(e.message);
+        setSuccessMsg("⚠️ " + e.message);
+      } else {
+        console.error(e);
+      }
       setEstimateResult(null);
+      setEstimateModalOpen(false);
     } finally {
       setEstimateLoading(false);
     }
@@ -192,7 +224,7 @@ export const RecordTab: React.FC = () => {
 
   const handleAdoptEstimate = () => {
     if (!estimateResult) return;
-    setBarleyAmount(Math.max(1, Math.round(estimateResult.suggestedAmount)));
+    setForestAmount(Math.max(1, Math.round(estimateResult.suggestedAmount)));
     setPendingValuation({
       suggestedAmount: estimateResult.suggestedAmount,
       minAmount: estimateResult.minAmount,
@@ -210,30 +242,29 @@ export const RecordTab: React.FC = () => {
 
   const handleAddManualDraft = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !opponentUser) return;
+    if (!currentUser) return;
 
     let newDraft: any = {
       tempId: "draft-manual-" + Date.now(),
       recordType: manualType,
       providerId: mProvider,
       receiverScope: mReceiverScope,
-      receiverId: mReceiverScope === "both" ? "both" : mReceiverScope,
       date: mDate || new Date().toISOString().split("T")[0],
     };
 
-    if (manualType === "barley") {
-      const title = barleyTitle.trim() || "劳作付出";
+    if (manualType === "forest") {
+      const title = forestTitle.trim() || "劳作付出";
       newDraft.title = title;
-      newDraft.amount = Number(barleyAmount) || 1;
-      newDraft.description = barleyDesc.trim() || `${getMemberName(mProvider)}完成了劳作`;
-      newDraft.category = barleyCategory;
+      newDraft.amount = Number(forestAmount) || 1;
+      newDraft.description = forestDesc.trim() || `${getMemberName(mProvider)}完成了劳作`;
+      newDraft.category = forestCategory;
       if (pendingValuation) {
         newDraft.valuation = pendingValuation;
       }
       
       // Reset Barley
-      setBarleyTitle("");
-      setBarleyDesc("");
+      setForestTitle("");
+      setForestDesc("");
       setPendingValuation(null);
     } else if (manualType === "cny") {
       const title = cnyTitle.trim() || "日常共同支出";
@@ -307,20 +338,18 @@ export const RecordTab: React.FC = () => {
     if (drafts.length === 0 || !currentUser) return;
 
     const recordsToSubmit = drafts.map((d) => {
-      const status: LedgerRecord["status"] = d.recordType === "priceless" ? "pending_seen" : "pending";
-      const actualScope = d.receiverScope || (d.receiverId as any) || "both";
+      const actualScope =
+        d.receiverScope || (d.receiverId as string) || (isSingleLedger ? "self" : "both");
 
       return {
         recordType: d.recordType as RecordType,
         providerId: d.providerId,
-        receiverId: actualScope === "both" ? "both" : actualScope,
         receiverScope: actualScope,
         date: d.date || new Date().toISOString().split("T")[0],
         title: d.title,
         description: d.description,
         amount: d.amount,
-        category: d.category || (d.recordType === "barley" ? "生活协助" : d.recordType === "cny" ? "人民币支出" : "无价心意"),
-        status: status,
+        category: d.category || (d.recordType === "forest" ? "生活协助" : d.recordType === "cny" ? "人民币支出" : "无价心意"),
         createdBy: currentUser.id,
         ...(d.valuation ? { valuation: d.valuation } : {}),
         ...(d.recordType === "cny"
@@ -333,16 +362,20 @@ export const RecordTab: React.FC = () => {
     });
 
     addMultipleRecords(recordsToSubmit);
-    setSuccessMsg(`🎉 成功提交了 ${drafts.length} 份账目并通知对方！请让 Ta 在待认同界面确认吧。`);
+    setSuccessMsg(
+      isDualLedger
+        ? `🎉 已提交 ${drafts.length} 条记录，等待对方在「待认同」中确认。`
+        : `🎉 已保存 ${drafts.length} 条记录。`
+    );
     setDrafts([]);
     setInputText("");
   };
 
-  if (!currentUser || !opponentUser) return null;
+  if (!currentUser || !group) return null;
 
   const getRecordTypeBadge = (type: RecordType) => {
     switch (type) {
-      case "barley":
+      case "forest":
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#006A64]/10 text-[#006A64] text-xs font-bold rounded-full border border-[#006A64]/10">
             <Coins className="w-3.5 h-3.5" />
@@ -365,6 +398,23 @@ export const RecordTab: React.FC = () => {
     }
   };
 
+  const importWechatDraft = (wx: WechatDraft) => {
+    const batchId = Date.now();
+    const mapped = (wx.items as Record<string, unknown>[]).map((item, index) => ({
+      ...item,
+      tempId: `wechat-import-${wx.id}-${index}-${batchId}`,
+      recordType: (item.recordType as RecordType) ?? "forest",
+      providerId: String(item.providerId ?? currentUser?.id ?? ""),
+      receiverScope: item.receiverScope ?? item.receiverId ?? "self",
+      title: String(item.title ?? "待整理"),
+      description: String(item.description ?? wx.sourceText),
+      date: String(item.date ?? new Date().toISOString().split("T")[0]),
+    }));
+    setDrafts((prev) => [...mapped, ...prev]);
+    if (dataMode === "cloud") void consumeWechatDraft(wx.id);
+    setSuccessMsg(`已从微信聊天导入 ${mapped.length} 条到待提交草稿`);
+  };
+
   // Filter drafts according to the category selector
   const filteredDrafts = drafts.filter((d) => {
     if (activeCategoryFilter === "all") return true;
@@ -373,11 +423,52 @@ export const RecordTab: React.FC = () => {
 
   return (
     <div className="space-y-6 select-none animate-fadeIn">
+      {wechatDrafts.length > 0 && (
+        <div className="bg-[#e6f4f3]/40 border border-[#006A64]/25 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <MessageCircle className="w-4 h-4 text-[#006A64]" />
+            <h3 className="font-serif text-sm font-bold text-[#006A64]">来自微信聊天的记录</h3>
+          </div>
+          <p className="text-[10px] text-[#6E7978]">
+            服务号里发送的文字会出现在这里。导入后可编辑、删除，再提交；双人账本仍需对方认同。
+          </p>
+          {wechatDrafts.map((wx) => (
+            <div key={wx.id} className="bg-white border border-[#E7D2B0] rounded-xl p-3 space-y-2">
+              <p className="text-[10px] text-[#8B7E66]">{new Date(wx.createdAt).toLocaleString()}</p>
+              <p className="text-xs text-[#231A0F] leading-relaxed">「{wx.sourceText}」</p>
+              <p className="text-[10px] text-[#006A64]">
+                {wx.kind === "raw_text"
+                  ? "待整理原文"
+                  : `AI 已拆分 ${wx.items.length} 条草稿`}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => importWechatDraft(wx)}
+                  className="flex-1 py-2 bg-[#006A64] text-white text-[10px] font-bold rounded-lg cursor-pointer"
+                >
+                  加入待提交
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (dataMode === "cloud") void dismissWechatDraft(wx.id);
+                  }}
+                  className="px-3 py-2 border border-[#E7D2B0] text-[10px] rounded-lg cursor-pointer"
+                >
+                  忽略
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* 1. Top Category Filter (stretching across the page view) */}
       <div className="flex bg-[#F1DFC4]/40 p-1.5 rounded-xl border border-[#E7D2B0]">
         {[
           { key: "all", label: "全部" },
-          { key: "barley", label: group.equivalentName },
+          { key: "forest", label: group.equivalentName },
           { key: "cny", label: "人民币" },
           { key: "priceless", label: "心意" }
         ].map((item) => (
@@ -485,7 +576,7 @@ export const RecordTab: React.FC = () => {
         {/* Form segmented controller */}
         <div className="flex bg-[#F1DFC4]/30 p-1 rounded-xl border border-[#E7D2B0]/80">
           {[
-            { key: "barley", label: `🌾 ${group.equivalentName}` },
+            { key: "forest", label: `🌾 ${group.equivalentName}` },
             { key: "cny", label: "¥ 人民币" },
             { key: "priceless", label: "❤️ 心意" }
           ].map((item) => (
@@ -510,30 +601,42 @@ export const RecordTab: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-[10px] text-[#8B7E66] font-bold mb-1 uppercase tracking-wider">
-                  {manualType === "barley" ? "付出者" : manualType === "cny" ? "付款人" : "记录人"}
+                  {manualType === "forest" ? "付出者" : manualType === "cny" ? "付款人" : "记录人"}
                 </label>
                 <select
                   value={mProvider}
                   onChange={(e) => handleProviderChange(e.target.value)}
                   className="w-full bg-white border border-[#E7D2B0] rounded-xl px-2.5 py-1.5 text-xs text-[#231A0F] font-serif focus:outline-none focus:ring-1 focus:ring-[#006A64]"
                 >
-                  <option value={currentUser.id}>{currentUser.name}</option>
-                  <option value={opponentUser.id}>{opponentUser.name}</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div>
                 <label className="block text-[10px] text-[#8B7E66] font-bold mb-1 uppercase tracking-wider">
-                  {manualType === "barley" ? "受益者" : manualType === "cny" ? "相关人" : "相关人"}
+                  {manualType === "forest" ? "受益者" : manualType === "cny" ? "相关人" : "相关人"}
                 </label>
                 <select
                   value={mReceiverScope}
-                  onChange={(e) => setMReceiverScope(e.target.value as any)}
+                  onChange={(e) => setMReceiverScope(e.target.value)}
                   className="w-full bg-white border border-[#E7D2B0] rounded-xl px-2.5 py-1.5 text-xs text-[#231A0F] font-serif focus:outline-none focus:ring-1 focus:ring-[#006A64]"
                 >
-                  <option value="baoluo">宝萝</option>
-                  <option value="maguiren">马贵仁</option>
-                  <option value="both">双方 👥</option>
+                  {isSingleLedger ? (
+                    <option value="self">自己</option>
+                  ) : (
+                    <>
+                      {members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                      <option value="both">双方 👥</option>
+                    </>
+                  )}
                 </select>
               </div>
 
@@ -552,7 +655,7 @@ export const RecordTab: React.FC = () => {
             </div>
 
             {/* A. Barley Form Fields */}
-            {manualType === "barley" && (
+            {manualType === "forest" && (
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -562,8 +665,8 @@ export const RecordTab: React.FC = () => {
                     <input
                       type="text"
                       required
-                      value={barleyTitle}
-                      onChange={(e) => setBarleyTitle(e.target.value)}
+                      value={forestTitle}
+                      onChange={(e) => setForestTitle(e.target.value)}
                       placeholder="如：论文修改、借展清单、发票整理"
                       className="w-full bg-white border border-[#E7D2B0] rounded-xl px-2.5 py-1.5 text-xs text-[#231A0F] focus:outline-none focus:ring-1 focus:ring-[#006A64]"
                     />
@@ -579,9 +682,9 @@ export const RecordTab: React.FC = () => {
                         required
                         min={1}
                         max={100}
-                        value={barleyAmount}
+                        value={forestAmount}
                         onChange={(e) => {
-                          setBarleyAmount(parseInt(e.target.value) || 1);
+                          setForestAmount(parseInt(e.target.value) || 1);
                           setPendingValuation(null);
                         }}
                         className="flex-1 min-w-0 bg-white border border-[#E7D2B0] rounded-xl px-2.5 py-1.5 text-xs text-[#231A0F] focus:outline-none focus:ring-1 focus:ring-[#006A64]"
@@ -614,9 +717,9 @@ export const RecordTab: React.FC = () => {
                         <button
                           key={cat}
                           type="button"
-                          onClick={() => setBarleyCategory(cat)}
+                          onClick={() => setForestCategory(cat)}
                           className={`px-2 py-1 text-[10px] rounded-lg border transition-all cursor-pointer ${
-                            barleyCategory === cat
+                            forestCategory === cat
                               ? "bg-[#006A64]/10 text-[#006A64] border-[#006A64] font-bold"
                               : "bg-transparent text-gray-400 border-gray-200 hover:text-gray-600"
                           }`}
@@ -632,8 +735,8 @@ export const RecordTab: React.FC = () => {
                     </label>
                     <input
                       type="text"
-                      value={barleyCategory}
-                      onChange={(e) => setBarleyCategory(e.target.value)}
+                      value={forestCategory}
+                      onChange={(e) => setForestCategory(e.target.value)}
                       placeholder="例如：学习支持、生活协助、共同支出"
                       className="w-full bg-white border border-[#E7D2B0] rounded-xl px-2.5 py-1.5 text-xs text-[#231A0F] focus:outline-none focus:ring-1 focus:ring-[#006A64]"
                     />
@@ -646,8 +749,8 @@ export const RecordTab: React.FC = () => {
                   </label>
                   <textarea
                     rows={2}
-                    value={barleyDesc}
-                    onChange={(e) => setBarleyDesc(e.target.value)}
+                    value={forestDesc}
+                    onChange={(e) => setForestDesc(e.target.value)}
                     placeholder="选填，可以让对方感到更有温度的信息..."
                     className="w-full bg-white border border-[#E7D2B0] rounded-xl p-2.5 text-xs text-[#231A0F] focus:outline-none focus:ring-1 focus:ring-[#006A64] resize-none"
                   />
@@ -819,7 +922,7 @@ export const RecordTab: React.FC = () => {
           </h3>
           {activeCategoryFilter !== "all" && drafts.length > 0 && (
             <span className="text-[10px] text-[#8B7E66] italic">
-              （已按 {activeCategoryFilter === "barley" ? group.equivalentName : activeCategoryFilter === "cny" ? "人民币" : "心意"} 筛选，显示 {filteredDrafts.length} 条）
+              （已按 {activeCategoryFilter === "forest" ? group.equivalentName : activeCategoryFilter === "cny" ? "人民币" : "心意"} 筛选，显示 {filteredDrafts.length} 条）
             </span>
           )}
         </div>
@@ -876,7 +979,7 @@ export const RecordTab: React.FC = () => {
                             onChange={(e) => setEditType(e.target.value as RecordType)}
                             className="w-full bg-white border border-[#E7D2B0] rounded p-1 text-xs"
                           >
-                            <option value="barley">{group.equivalentName}</option>
+                            <option value="forest">{group.equivalentName}</option>
                             <option value="cny">人民币</option>
                             <option value="priceless">心意 (无价)</option>
                           </select>
@@ -909,23 +1012,35 @@ export const RecordTab: React.FC = () => {
                             onChange={(e) => setEditProvider(e.target.value)}
                             className="w-full bg-white border border-[#E7D2B0] rounded p-1 text-xs font-serif focus:outline-none"
                           >
-                            <option value={currentUser.id}>{currentUser.name}</option>
-                            <option value={opponentUser.id}>{opponentUser.name}</option>
+                            {members.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name}
+                              </option>
+                            ))}
                           </select>
                         </div>
 
                         <div>
                           <label className="block text-[10px] text-[#8B7E66] font-bold mb-1 uppercase tracking-wider">
-                            {editType === "barley" ? "受益者" : "相关人"}
+                            {editType === "forest" ? "受益者" : "相关人"}
                           </label>
                           <select
                             value={editReceiverScope}
-                            onChange={(e) => setEditReceiverScope(e.target.value as any)}
+                            onChange={(e) => setEditReceiverScope(e.target.value)}
                             className="w-full bg-white border border-[#E7D2B0] rounded p-1 text-xs font-serif focus:outline-none"
                           >
-                            <option value="baoluo">宝萝</option>
-                            <option value="maguiren">马贵仁</option>
-                            <option value="both">双方 👥</option>
+                            {isSingleLedger ? (
+                              <option value="self">自己</option>
+                            ) : (
+                              <>
+                                {members.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name}
+                                  </option>
+                                ))}
+                                <option value="both">双方 👥</option>
+                              </>
+                            )}
                           </select>
                         </div>
                       </div>
@@ -966,7 +1081,7 @@ export const RecordTab: React.FC = () => {
                           {draft.title}
                         </h4>
                         <div className="text-right">
-                          {draft.recordType === "barley" && (
+                          {draft.recordType === "forest" && (
                             <span className="text-sm font-serif font-bold text-[#006A64]">
                               {draft.amount} <span className="text-[10px] font-sans text-gray-400 font-normal">个{group.equivalentName}🌾</span>
                             </span>
@@ -986,7 +1101,7 @@ export const RecordTab: React.FC = () => {
 
                       {/* Provider to Recipient Info Display */}
                       <p className="text-[11px] text-[#8B7E66] font-sans">
-                        付出方：<b className="text-[#231A0F] font-bold">{getMemberName(draft.providerId)}</b> ➔ {draft.recordType === "barley" ? "受益者" : "相关人"}：<b className="text-[#231A0F] font-bold">{getMemberName(draft.receiverScope || draft.receiverId)}</b>
+                        付出方：<b className="text-[#231A0F] font-bold">{getMemberName(draft.providerId)}</b> ➔ {draft.recordType === "forest" ? "受益者" : "相关人"}：<b className="text-[#231A0F] font-bold">{getMemberName(draft.receiverScope || draft.receiverId)}</b>
                         {draft.category && (
                           <span className="ml-2.5 px-2 py-0.5 bg-[#F1DFC4]/30 text-[#8B7E66] rounded text-[9px] font-bold">
                             {draft.category}
@@ -998,7 +1113,7 @@ export const RecordTab: React.FC = () => {
                         “ {draft.description} ”
                       </p>
 
-                      {draft.valuation && draft.recordType === "barley" && (
+                      {draft.valuation && draft.recordType === "forest" && (
                         <ValuationDetailCard
                           valuation={draft.valuation}
                           equivalentName={group.equivalentName}
@@ -1095,13 +1210,13 @@ export const RecordTab: React.FC = () => {
                         <div className="flex justify-between items-start flex-wrap gap-2 text-xs">
                           <div className="space-y-1">
                             <span className={`inline-block text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                              r.recordType === "barley"
+                              r.recordType === "forest"
                                 ? "bg-[#006A64]/10 text-[#006A64]"
                                 : r.recordType === "cny"
                                   ? "bg-[#1F8AC0]/10 text-[#1D74A1]"
                                   : "bg-[#BA1A1A]/10 text-[#BA1A1A]"
                             }`}>
-                              {r.recordType === "barley" ? `🌾 ${group.equivalentName}` : r.recordType === "cny" ? "¥ 人民币" : "💖 无价心意"}
+                              {r.recordType === "forest" ? `🌾 ${group.equivalentName}` : r.recordType === "cny" ? "¥ 人民币" : "💖 无价心意"}
                             </span>
                             <span className="ml-2 text-gray-400 font-mono text-[10px]">{r.date}</span>
                             <h4 className="font-serif text-sm font-bold text-[#231A0F] mt-1">
@@ -1110,7 +1225,7 @@ export const RecordTab: React.FC = () => {
                           </div>
 
                           <div className="text-right font-semibold">
-                            {r.recordType === "barley" && (
+                            {r.recordType === "forest" && (
                               <span className="text-sm font-serif text-[#006A64]">{r.amount} 个</span>
                             )}
                             {r.recordType === "cny" && (

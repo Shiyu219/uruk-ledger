@@ -19,25 +19,29 @@ import {
   truncateCn,
 } from "../utils/dailyReportCopy";
 
+import { getAuthToken } from "./client";
+
 async function apiPost<T>(path: string, body: unknown): Promise<T | null> {
   try {
+    const token = getAuthToken();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(body),
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return data as T;
+    return data as T;
   } catch {
     return null;
   }
 }
 
 function scopeToReceiverId(scope: string, fallback: string): string {
-  if (scope === "baoluo" || scope === "maguiren" || scope === "both") {
-    return scope;
-  }
-  return fallback;
+  if (scope === "both" || scope === "self") return scope;
+  return scope || fallback;
 }
 
 // Dynamic SVG-based Ancient Egyptian Avatars matching the design system
@@ -148,7 +152,7 @@ interface ParseDraft {
   recordType: RecordType;
   providerId: string;
   receiverId: string;
-  receiverScope?: "baoluo" | "maguiren" | "both";
+  receiverScope?: string;
   settlementMode?: "settle" | "gift";
   amount?: number;
   description: string;
@@ -158,9 +162,17 @@ interface ParseDraft {
   needsManualReview?: boolean;
 }
 
+export class AiQuotaExceeded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AiQuotaExceeded";
+  }
+}
+
 export interface ParseRecordsResult {
   drafts: ParseDraft[];
   aiUnavailable?: boolean;
+  billingError?: string;
 }
 
 interface ParseContext {
@@ -202,10 +214,10 @@ function buildClientManualFallback(text: string, context: ParseContext): ParseDr
   return [
     {
       title: "待整理记录",
-      recordType: "barley",
+      recordType: "forest",
       providerId: currentUserId,
       receiverId: otherMemberId,
-      receiverScope: otherMemberId as "baoluo" | "maguiren",
+      receiverScope: otherMemberId,
       description: text,
       category: "待整理",
       date: context.date ?? new Date().toISOString().split("T")[0],
@@ -227,7 +239,7 @@ function mapApiRecordsToDrafts(
         : valuation?.suggestedAmount;
     return {
       title: String(r.title ?? "未命名记录"),
-      recordType: (r.recordType as RecordType) || "barley",
+      recordType: ((r.recordType as string) === "barley" ? "forest" : r.recordType) as RecordType || "forest",
       providerId: String(r.providerId ?? context.providerId),
       receiverId: scopeToReceiverId(receiverScope, context.receiverId),
       receiverScope: scopeToReceiverId(
@@ -275,7 +287,16 @@ export async function parseRecordsWithAI(
   const data = await apiPost<{
     records?: Array<Record<string, unknown>>;
     aiUnavailable?: boolean;
+    billingError?: string;
   }>("/api/ledger/parse", payload);
+
+  if (data?.billingError) {
+    return {
+      drafts: buildClientManualFallback(text, context),
+      aiUnavailable: true,
+      billingError: data.billingError,
+    };
+  }
 
   if (data?.records && Array.isArray(data.records) && data.records.length > 0) {
     return {
@@ -325,7 +346,12 @@ function mockDailyReportResult(input: DailyReportInput): DailyReportResult {
       r.recordType === "priceless" &&
       (r.status === "seen" || r.status === "pending_seen")
   );
-  const flows = buildShortDailyFlowSummaries(input);
+  const flows = buildShortDailyFlowSummaries({
+    balances: input.balances,
+    members: input.members as Member[],
+    forestCoinName: input.group?.equivalentName,
+    records: input.records,
+  });
 
   return {
     ...flows,
@@ -354,7 +380,12 @@ function applyShortFlowSummaries(
   result: DailyReportResult,
   input: DailyReportInput
 ): DailyReportResult {
-  const flows = buildShortDailyFlowSummaries(input);
+  const flows = buildShortDailyFlowSummaries({
+    balances: input.balances,
+    members: input.members as Member[],
+    forestCoinName: input.group?.equivalentName,
+    records: input.records,
+  });
   return {
     ...result,
     barleyFlowDesc: flows.barleyFlowDesc,
@@ -371,12 +402,16 @@ export async function generateDailyReportWithAI(
 ): Promise<DailyReportResult> {
   const equivalentName = input.group?.equivalentName ?? "森林币";
 
-  const data = await apiPost<DailyApiResponse>("/api/report/daily", {
+  const data = await apiPost<DailyApiResponse & { billingError?: string }>("/api/report/daily", {
     date: input.dateString,
     group: input.group,
     records: input.records,
     balances: input.balances,
   });
+
+  if (data?.billingError) {
+    throw new AiQuotaExceeded(data.billingError);
+  }
 
   if (
     data?.sections?.barleyFlow &&
@@ -391,9 +426,9 @@ export async function generateDailyReportWithAI(
 
 export interface EstimateRecordInput {
   draft: {
-    recordType: "barley";
+    recordType: "forest";
     providerId: string;
-    receiverScope: "baoluo" | "maguiren" | "both";
+    receiverScope: string;
     title: string;
     description: string;
     category: string;
@@ -415,21 +450,27 @@ function toHistorySummary(records: LedgerRecord[]) {
     amount: r.amount,
     category: r.category,
     providerId: r.providerId,
-    receiverScope: r.receiverScope ?? r.receiverId,
+    receiverScope: r.receiverScope,
     date: r.date,
   }));
 }
 
 function mockEstimateResult(input: EstimateRecordInput): EstimateResult {
-  const v = buildValuation({
-    title: input.draft.title,
-    description: input.draft.description,
-    providerId: input.draft.providerId,
-    category: input.draft.category,
-    equivalentName: input.context.group.equivalentName || "森林币",
-    serviceRates: input.context.serviceRates,
-    approvedRecords: input.context.approvedRecords,
-  });
+  const v = buildValuation(
+    {
+      title: input.draft.title,
+      description: input.draft.description,
+      providerId: input.draft.providerId,
+      category: input.draft.category,
+    },
+    {
+      group: input.context.group,
+      members: input.context.members,
+      serviceRates: input.context.serviceRates ?? [],
+      approvedRecords: input.context.approvedRecords,
+      recentRecords: input.context.recentRecords,
+    }
+  );
   return { ...v };
 }
 
@@ -462,14 +503,14 @@ export async function estimateRecordValueWithAI(
   const equivalentName = input.context.group.equivalentName || "森林币";
 
   const approved = input.context.approvedRecords
-    .filter((r) => r.recordType === "barley" && r.status === "approved" && !r.deletedAt)
+    .filter((r) => (r.recordType === "forest" || (r.recordType as string) === "barley") && r.status === "approved" && !r.deletedAt)
     .slice(0, 20);
 
   const recent = input.context.recentRecords
-    .filter((r) => r.recordType === "barley" && !r.deletedAt)
+    .filter((r) => (r.recordType === "forest" || (r.recordType as string) === "barley") && !r.deletedAt)
     .slice(0, 20);
 
-  const data = await apiPost<EstimateResult>("/api/ledger/estimate", {
+  const data = await apiPost<EstimateResult & { billingError?: string }>("/api/ledger/estimate", {
     draft: input.draft,
     context: {
       group: input.context.group,
@@ -479,6 +520,10 @@ export async function estimateRecordValueWithAI(
       serviceRates: input.context.serviceRates,
     },
   });
+
+  if (data?.billingError) {
+    throw new AiQuotaExceeded(data.billingError);
+  }
 
   if (isValidEstimate(data)) {
     return normalizeEstimate(data);

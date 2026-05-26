@@ -13,10 +13,22 @@ export interface ParseContextInput {
   date: string;
   serviceRates?: { ownerId: string; title: string; amount: number }[];
   approvedRecords?: unknown[];
+  /** 云端账本真实成员 id；未传时回退 demo id */
+  allowedMemberIds?: string[];
 }
 
-const MEMBER_IDS = new Set(["baoluo", "maguiren"]);
-const SCOPES = new Set(["baoluo", "maguiren", "both"]);
+const DEMO_MEMBER_IDS = new Set(["baoluo", "maguiren"]);
+
+function providerIds(ctx: ParseContextInput): Set<string> {
+  if (ctx.allowedMemberIds?.length) return new Set(ctx.allowedMemberIds);
+  return DEMO_MEMBER_IDS;
+}
+
+function receiverScopes(ctx: ParseContextInput): Set<string> {
+  const s = new Set<string>(["both", "self"]);
+  for (const id of providerIds(ctx)) s.add(id);
+  return s;
+}
 const RECORD_TYPES = new Set(["barley", "cny", "priceless"]);
 
 function substitute(template: string, ctx: ParseContextInput): string {
@@ -224,10 +236,10 @@ function normalizeOne(
   if (typeof recordType !== "string" || !RECORD_TYPES.has(recordType)) return null;
 
   const providerId = r.providerId;
-  if (typeof providerId !== "string" || !MEMBER_IDS.has(providerId)) return null;
+  if (typeof providerId !== "string" || !providerIds(ctx).has(providerId)) return null;
 
   const receiverScope = r.receiverScope;
-  if (typeof receiverScope !== "string" || !SCOPES.has(receiverScope)) return null;
+  if (typeof receiverScope !== "string" || !receiverScopes(ctx).has(receiverScope)) return null;
 
   const title = typeof r.title === "string" ? r.title.trim() : "";
   if (!title) return null;
