@@ -1,21 +1,25 @@
 {
-  "name": "react-example",
+  "name": "uruk-ledger",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build",
+    "dev": "concurrently -n web,api -c cyan,magenta \"vite --port=3000 --host=0.0.0.0\" \"tsx watch server/index.ts\"",
+    "dev:web": "vite --port=3000 --host=0.0.0.0",
+    "dev:api": "tsx watch server/index.ts",
+    "build": "vite build && npm run build:server",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.js --tsconfig=server/tsconfig.json && mkdir -p dist-server/db && cp -r server/db/migrations dist-server/db/migrations",
+    "start": "node dist-server/index.js",
     "preview": "vite preview",
-    "pages:dev": "npm run build && wrangler pages dev dist",
-    "db:migrate:local": "wrangler d1 migrations apply uruk-ledger-db --local",
-    "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit && tsc -p functions/tsconfig.json --noEmit"
+    "clean": "rm -rf dist dist-server",
+    "lint": "tsc --noEmit && tsc -p server/tsconfig.json",
+    "db:migrate": "tsx server/scripts/migrate.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
+    "better-sqlite3": "^11.9.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "idb": "^8.0.3",
@@ -26,15 +30,15 @@
     "vite": "^6.2.3"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250320.0",
+    "@types/better-sqlite3": "^7.6.12",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
-    "esbuild": "^0.25.0",
+    "concurrently": "^9.1.2",
+    "esbuild": "^0.25.12",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
-    "vite": "^6.2.3",
-    "wrangler": "^4.14.0"
+    "vite": "^6.2.3"
   }
 }
